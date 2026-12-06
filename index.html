@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0b0a14">
+<meta name="theme-color" content="#0b0806">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Våg – musik</title>
-<link rel="manifest" href='data:application/manifest+json,{"name":"Våg","short_name":"Våg","display":"standalone","background_color":"%230b0a14","theme_color":"%230b0a14","start_url":"."}'>
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,300..900&family=Material+Symbols+Rounded:opsz,wght,FILL@20..48,400..600,0..1&display=swap" rel="stylesheet">
 <style>
@@ -298,8 +298,8 @@ const mapYt=v=>{const id=typeof v.id==='string'?v.id:v.id?.videoId,sn=v.snippet|
 
 const FEEDS=[
   {k:'trend',t:'Trendar just nu',s:'Audius · veckan',f:()=>auGet('/tracks/trending?time=week&limit=40').then(a=>a.map(mapAu))},
-  {k:'yttop',t:'Topplistan',s:'YouTube · ',yt:1,f:()=>ytGet(`videos?part=snippet,contentDetails&chart=mostPopular&videoCategoryId=10&maxResults=40&regionCode=${S.set.reg}`).then(a=>a.map(mapYt))},
-  {k:'ytnew',t:'Släppt senaste dygnet',s:'YouTube',yt:1,f:()=>ytGet(`search?part=snippet&type=video&videoCategoryId=10&order=viewCount&maxResults=30&regionCode=${S.set.reg}&publishedAfter=${new Date(Date.now()-864e5).toISOString()}&q=official`).then(a=>a.map(mapYt))},
+  {k:'yttop',t:'Topplistan',s:'YouTube · ',yt:1,f:()=>ytGet(`videos?part=snippet,contentDetails,status&chart=mostPopular&videoCategoryId=10&maxResults=50&regionCode=${S.set.reg}`).then(a=>a.filter(v=>v.status?.embeddable!==false).map(mapYt))},
+  {k:'ytnew',t:'Släppt senaste dygnet',s:'YouTube',yt:1,f:()=>ytGet(`search?part=snippet&type=video&videoEmbeddable=true&videoSyndicated=true&videoCategoryId=10&order=viewCount&maxResults=30&regionCode=${S.set.reg}&publishedAfter=${new Date(Date.now()-864e5).toISOString()}&q=official`).then(a=>a.map(mapYt))},
   {k:'under',t:'Underground',s:'Audius · nya artister',f:()=>auGet('/tracks/trending/underground?limit=30').then(a=>a.map(mapAu))},
   {k:'month',t:'Månadens största',s:'Audius',f:()=>auGet('/tracks/trending?time=month&limit=30').then(a=>a.map(mapAu))},
   {k:'hip',t:'Hip-hop & rap',s:'Audius',f:()=>auGet('/tracks/trending?genre=Hip-Hop%2FRap&time=week&limit=25').then(a=>a.map(mapAu))},
@@ -373,7 +373,7 @@ async function doSearch(q){
   if(!q.trim()){res.innerHTML=genresHtml();return}
   const tok=++sTok;res.innerHTML=`<div class="row">${'<div class="sk"><div></div></div>'.repeat(5)}</div>`;
   const [a,y]=await Promise.all([S.filter!=='yt'?auGet('/tracks/search?query='+encodeURIComponent(q)+'&limit=30').then(x=>x.map(mapAu)).catch(()=>[]):[],
-    S.filter!=='au'?ytGet('search?part=snippet&type=video&videoCategoryId=10&maxResults=30&q='+encodeURIComponent(q)).then(x=>x.map(mapYt)).catch(()=>[]):[]]);
+    S.filter!=='au'?ytGet('search?part=snippet&type=video&videoEmbeddable=true&videoSyndicated=true&videoCategoryId=10&maxResults=30&q='+encodeURIComponent(q)).then(x=>x.map(mapYt)).catch(()=>[]):[]]);
   if(tok!==sTok||!$('#res'))return;
   const mix=[];for(let i=0;i<Math.max(a.length,y.length);i++){if(y[i])mix.push(y[i]);if(a[i])mix.push(a[i])}
   $('#res').innerHTML=mix.length?listHtml(mix,'search'):`<div class="empty">Inga träffar på "${esc(q)}".${!S.set.key&&S.filter!=='au'?' Lägg till en YouTube-nyckel för att söka i hela YouTube Music.':''}</div>`;
@@ -398,7 +398,7 @@ function ytErr(c){ytFails++;
   if(c===153||LOCAL){setPlay(false);ytFails=0;
     toast(LOCAL?'YouTube kräver att appen öppnas via webben. Lägg upp filen på Netlify och öppna länken.':'YouTube nekade spelaren (fel 153). Öppna appen via din https-adress.');return}
   if(ytFails>=3){setPlay(false);ytFails=0;toast('Flera YouTube-videor gick inte att spela – stoppar');return}
-  toast('Videon får inte spelas inbäddad – hoppar vidare');setTimeout(()=>next(true),500)}
+  toast('Videon får inte spelas här (fel '+c+') – hoppar vidare');setTimeout(()=>next(true),500)}
 $('#mini').addEventListener('transitionend',placeYT);
 function playList(arr,i){if(!arr?.length)return;S.q=arr.slice();S.qi=i;if(S.shuf){const t=S.q.splice(i,1)[0];S.q.sort(()=>Math.random()-.5);S.q.unshift(t);S.qi=0}load()}
 async function load(){
@@ -505,7 +505,7 @@ document.addEventListener('keydown',e=>{if(e.target.matches('input,select'))retu
 /* ---------- tidsmaskinen ---------- */
 async function pickEra(y){S.era=y;document.querySelectorAll('.yr').forEach(b=>b.classList.toggle('on',+b.dataset.y===y));
   const box=$('#eraRes');if(!box)return;box.innerHTML=rowHtml('Hits från '+y,'','era',null);
-  const [yt,au]=await Promise.all([S.set.key?ytGet(`search?part=snippet&type=video&videoCategoryId=10&maxResults=30&q=${encodeURIComponent('biggest hits '+y)}`).then(a=>a.map(mapYt)).catch(()=>[]):[],
+  const [yt,au]=await Promise.all([S.set.key?ytGet(`search?part=snippet&type=video&videoEmbeddable=true&videoSyndicated=true&videoCategoryId=10&maxResults=30&q=${encodeURIComponent('biggest hits '+y)}`).then(a=>a.map(mapYt)).catch(()=>[]):[],
     auGet('/tracks/search?query='+y+'&limit=20').then(a=>a.map(mapAu)).catch(()=>[])]);
   if(S.era!==y)return;const arr=[...yt,...au];
   S.eraHtml=arr.length?rowHtml('Hits från '+y,S.set.key?'YouTube + Audius':'Audius · lägg till YouTube-nyckel för riktiga klassiker','era',arr):`<div class="empty">Hittade inget från ${y}.${S.set.key?'':' Lägg till en YouTube-nyckel för hela katalogen.'}</div>`;
@@ -548,6 +548,11 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-y]');if(!b
   box.addEventListener('pointerup',end);box.addEventListener('pointercancel',end)}
 
 render('home',true);refresh.t=Date.now();refresh();
+if(S.set.key)ytLoad();
+/* ---------- PWA: installera + automatiska uppdateringar ---------- */
+if('serviceWorker' in navigator&&!LOCAL){const had=!!navigator.serviceWorker.controller;let reloading=false;
+  navigator.serviceWorker.register('sw.js').then(r=>{setInterval(()=>r.update(),30*6e4);document.addEventListener('visibilitychange',()=>{if(!document.hidden)r.update()})}).catch(()=>{});
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!reloading&&!S.playing){reloading=true;location.reload()}})}
 }
 </script>
 </body>
