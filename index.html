@@ -195,8 +195,8 @@ body:not(.np) #npArt{view-transition-name:none}
 .ib.act::after{content:"";position:absolute;bottom:6px;width:4px;height:4px;border-radius:50%;background:var(--p)}
 #np h3{font-size:17px;margin:18px 4px 6px}
 #yt{position:fixed;z-index:60;border-radius:22px;overflow:hidden;display:none;background:#000;box-shadow:0 20px 50px -10px #000c;transition:left .6s var(--spring),top .6s var(--spring),width .6s var(--spring),height .6s var(--spring),border-radius .6s}
-#yt.on{display:block}#yt iframe{width:100%;height:100%;display:block}
-body.np #yt{border-radius:36px}
+#yt.on{display:block}#yt iframe{position:absolute;top:50%;left:50%;height:100%;width:177.78%;transform:translate(-50%,-50%);display:block;pointer-events:none}
+body.np #yt{border-radius:36px;pointer-events:none}#yt{cursor:pointer}
 </style>
 <section id="np" aria-label="Spelas nu">
   <div class="hd">
@@ -284,11 +284,17 @@ async function auGet(p){
   throw new Error('audius');
 }
 const mapAu=t=>({id:'au:'+t.id,src:'au',sid:t.id,title:t.title,artist:t.user?.name||'',art:t.artwork?.['480x480']||t.artwork?.['150x150']||'',dur:t.duration||0,url:'https://audius.co'+(t.permalink||'')});
-async function ytGet(p){
+const YC=st.get('ytc',{});
+async function ytGet(p,ttl){
   if(!S.set.key) return [];
+  ttl=ttl??(p.startsWith('search')?6*36e5:36e5);
+  const ck=p.replace(/publishedAfter=[^&]+/,'pa'),hit=YC[ck];
+  if(hit&&Date.now()-hit.t<ttl)return hit.d;
   const r=await fetch('https://www.googleapis.com/youtube/v3/'+p+'&key='+encodeURIComponent(S.set.key));
-  if(!r.ok){toast('YouTube-nyckeln fungerar inte');return []}
-  return (await r.json()).items||[];
+  if(!r.ok){if(hit)return hit.d;toast(r.status===403?'YouTube-kvoten är slut för idag – visar sparat':'YouTube-nyckeln fungerar inte');return []}
+  const d=(await r.json()).items||[];YC[ck]={t:Date.now(),d};
+  for(const k of Object.keys(YC))if(Date.now()-YC[k].t>864e5)delete YC[k];
+  st.set('ytc',YC);return d;
 }
 const isoDur=s=>{const m=/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(s||'')||[];return (+m[1]||0)*3600+(+m[2]||0)*60+(+m[3]||0)};
 const deHtml=s=>{const t=document.createElement('textarea');t.innerHTML=s||'';return t.value};
@@ -296,16 +302,20 @@ const mapYt=v=>{const id=typeof v.id==='string'?v.id:v.id?.videoId,sn=v.snippet|
   return {id:'yt:'+id,src:'yt',vid:id,title:deHtml(sn.title).replace(/\s*[\(\[](official|lyric|audio|music)[^\)\]]*[\)\]]/ig,''),artist:(sn.channelTitle||'').replace(/ - Topic$|VEVO$/i,''),
   art:sn.thumbnails?.high?.url||sn.thumbnails?.medium?.url||'',dur:isoDur(v.contentDetails?.duration),url:'https://music.youtube.com/watch?v='+id}};
 
+const mix=(...ls)=>{const out=[],seen=new Set(),n=Math.max(0,...ls.map(l=>l.length));
+  for(let i=0;i<n;i++)for(const l of ls){const t=l[i];if(!t)continue;const k=(t.artist+'|'+t.title).toLowerCase().replace(/[^a-z0-9åäö|]/g,'');if(seen.has(k))continue;seen.add(k);out.push(t)}return out};
+const ytq=(q,extra='')=>ytGet(`search?part=snippet&type=video&videoEmbeddable=true&videoSyndicated=true&videoCategoryId=10&maxResults=25&regionCode=${S.set.reg}&q=${encodeURIComponent(q)}${extra}`).then(a=>a.map(mapYt)).catch(()=>[]);
+const au=(p)=>auGet(p).then(a=>a.map(mapAu)).catch(()=>[]);
+const yr=new Date().getFullYear();
 const FEEDS=[
-  {k:'trend',t:'Trendar just nu',s:'Audius · veckan',f:()=>auGet('/tracks/trending?time=week&limit=40').then(a=>a.map(mapAu))},
-  {k:'yttop',t:'Topplistan',s:'YouTube · ',yt:1,f:()=>ytGet(`videos?part=snippet,contentDetails,status&chart=mostPopular&videoCategoryId=10&maxResults=50&regionCode=${S.set.reg}`).then(a=>a.filter(v=>v.status?.embeddable!==false).map(mapYt))},
-  {k:'ytnew',t:'Släppt senaste dygnet',s:'YouTube',yt:1,f:()=>ytGet(`search?part=snippet&type=video&videoEmbeddable=true&videoSyndicated=true&videoCategoryId=10&order=viewCount&maxResults=30&regionCode=${S.set.reg}&publishedAfter=${new Date(Date.now()-864e5).toISOString()}&q=official`).then(a=>a.map(mapYt))},
-  {k:'under',t:'Underground',s:'Audius · nya artister',f:()=>auGet('/tracks/trending/underground?limit=30').then(a=>a.map(mapAu))},
-  {k:'month',t:'Månadens största',s:'Audius',f:()=>auGet('/tracks/trending?time=month&limit=30').then(a=>a.map(mapAu))},
-  {k:'hip',t:'Hip-hop & rap',s:'Audius',f:()=>auGet('/tracks/trending?genre=Hip-Hop%2FRap&time=week&limit=25').then(a=>a.map(mapAu))},
-  {k:'el',t:'Elektroniskt',s:'Audius',f:()=>auGet('/tracks/trending?genre=Electronic&time=week&limit=25').then(a=>a.map(mapAu))},
-  {k:'pop',t:'Pop',s:'Audius',f:()=>auGet('/tracks/trending?genre=Pop&time=week&limit=25').then(a=>a.map(mapAu))},
-  {k:'alltime',t:'Klassiker – alla tider',s:'Audius',f:()=>auGet('/tracks/trending?time=allTime&limit=30').then(a=>a.map(mapAu))},
+  {k:'top',t:'Topplistan',s:'det alla lyssnar på',f:()=>Promise.all([ytGet(`videos?part=snippet,contentDetails,status&chart=mostPopular&videoCategoryId=10&maxResults=50&regionCode=${S.set.reg}`).then(a=>a.filter(v=>v.status?.embeddable!==false).map(mapYt)).catch(()=>[]),au('/tracks/trending?time=week&limit=40')]).then(r=>mix(...r))},
+  {k:'new',t:'Nytt just nu',s:'släppt senaste dygnet',f:()=>Promise.all([ytq('official audio',`&order=viewCount&publishedAfter=${new Date(Date.now()-864e5).toISOString()}`),au('/tracks/trending/underground?limit=30')]).then(r=>mix(...r))},
+  {k:'se',t:'Svenskt',s:'',f:()=>Promise.all([ytq('svenska hits '+yr),au('/tracks/search?query=svensk&limit=15')]).then(r=>mix(...r))},
+  {k:'hip',t:'Hip-hop & rap',s:'',f:()=>Promise.all([ytq('hip hop rap hits '+yr),au('/tracks/trending?genre=Hip-Hop%2FRap&time=week&limit=25')]).then(r=>mix(...r))},
+  {k:'pop',t:'Pop',s:'',f:()=>Promise.all([ytq('pop hits '+yr),au('/tracks/trending?genre=Pop&time=week&limit=25')]).then(r=>mix(...r))},
+  {k:'el',t:'Elektroniskt',s:'',f:()=>Promise.all([ytq('edm house hits '+yr),au('/tracks/trending?genre=Electronic&time=week&limit=25')]).then(r=>mix(...r))},
+  {k:'month',t:'Månadens största',s:'',f:()=>Promise.all([ytq('top songs this month'),au('/tracks/trending?time=month&limit=30')]).then(r=>mix(...r))},
+  {k:'classic',t:'Klassiker',s:'alla tiders',f:()=>Promise.all([ytq('greatest hits classic songs'),au('/tracks/trending?time=allTime&limit=30')]).then(r=>mix(...r))},
 ];
 const GENRES=[['Pop',330],['Hip-Hop/Rap',20],['Electronic',200],['Rock',0],['R&B/Soul',290],['House',180],['Techno',240],['Lo-Fi',150],['Jazz',40],['Klassiskt',260],['Metal',350],['Country',35],['Reggae',110],['Latin',15],['Ambient',190],['Soundtrack',270]];
 
@@ -313,7 +323,7 @@ const GENRES=[['Pop',330],['Hip-Hop/Rap',20],['Electronic',200],['Rock',0],['R&B
 let timer=null;
 async function refresh(manual){
   $('#upd').classList.add('busy');$('#updT').textContent='Söker ny musik…';
-  const res=await Promise.allSettled(FEEDS.filter(f=>!f.yt||S.set.key).map(async f=>{S.F[f.k]=await f.f()}));
+  const res=await Promise.allSettled(FEEDS.map(async f=>{S.F[f.k]=await f.f()}));
   const all=Object.values(S.F).flat();const first=S.seen.size===0;const nu=[];
   for(const t of all){if(!S.seen.has(t.id)){S.seen.add(t.id);if(!first)nu.push(t)}}
   if(nu.length){S.fresh=[...nu,...S.fresh.filter(x=>!nu.some(n=>n.id===x.id))].slice(0,150);st.set('fresh',S.fresh);toast(`${nu.length} nya låtar har lagts till i biblioteket`)}
@@ -329,29 +339,28 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now(
 const reg=(k,arr)=>(S.L[k]=arr,k);
 const cur=()=>S.q[S.qi];
 function card(t,k,i,fresh){const on=cur()?.id===t.id;
-  return `<button class="card${on?' on':''}" style="--i:${i}" data-l="${k}" data-i="${i}"><div class="im"><img loading="lazy" src="${esc(t.art||PH)}" onerror="this.src='${PH}'" alt="">${fresh?'<span class="badge">NY</span>':''}<span class="src">${t.src==='yt'?'YouTube':'Audius'}</span><span class="pb"><span class="ms">${on&&S.playing?'pause':'play_arrow'}</span></span></div><div class="t">${esc(t.title)}</div><div class="a">${esc(t.artist)}</div></button>`}
+  return `<button class="card${on?' on':''}" style="--i:${i}" data-l="${k}" data-i="${i}"><div class="im"><img loading="lazy" src="${esc(t.art||PH)}" onerror="this.src='${PH}'" alt="">${fresh?'<span class="badge">NY</span>':''}<span class="pb"><span class="ms">${on&&S.playing?'pause':'play_arrow'}</span></span></div><div class="t">${esc(t.title)}</div><div class="a">${esc(t.artist)}</div></button>`}
 function rowHtml(title,sub,k,arr){
   if(!arr) return `<div class="sec"><h2>${esc(title)} <small>${esc(sub)}</small></h2></div><div class="row">${'<div class="sk"><div></div></div>'.repeat(6)}</div>`;
   if(!arr.length) return '';
   const fs=new Set(S.fresh.map(x=>x.id));
   return `<div class="sec"><h2>${esc(title)} <small>${esc(sub)}</small></h2></div><div class="row">${arr.map((t,i)=>card(t,reg(k,arr),i,fs.has(t.id))).join('')}</div>`}
 function trow(t,k,i){const on=cur()?.id===t.id;
-  return `<button class="tr${on?' on':''}" style="--i:${Math.min(i,20)}" data-l="${k}" data-i="${i}"><img loading="lazy" src="${esc(t.art||PH)}" onerror="this.src='${PH}'" alt=""><div><div class="t">${on?'<span class="eq"><i></i><i></i><i></i></span>':''}${esc(t.title)}</div><div class="a"><span class="chip">${t.src==='yt'?'YouTube':'Audius'}</span>${esc(t.artist)}</div></div><span class="d">${t.dur?fmt(t.dur):''}</span><span class="ib lk" data-like="${esc(t.id)}"><span class="ms" style="font-variation-settings:'FILL' ${liked(t.id)?1:0}">favorite</span></span></button>`}
+  return `<button class="tr${on?' on':''}" style="--i:${Math.min(i,20)}" data-l="${k}" data-i="${i}"><img loading="lazy" src="${esc(t.art||PH)}" onerror="this.src='${PH}'" alt=""><div><div class="t">${on?'<span class="eq"><i></i><i></i><i></i></span>':''}${esc(t.title)}</div><div class="a">${esc(t.artist)}</div></div><span class="d">${t.dur?fmt(t.dur):''}</span><span class="ib lk" data-like="${esc(t.id)}"><span class="ms" style="font-variation-settings:'FILL' ${liked(t.id)?1:0}">favorite</span></span></button>`}
 const listHtml=(arr,k)=>`<div class="list${S.playing?'':' paused'}">${arr.map((t,i)=>trow(t,reg(k,arr),i)).join('')}</div>`;
 
 function vHome(){
-  const top=S.F.trend?.[0]||S.F.yttop?.[0];
-  let h=top?`<div class="hero"><div class="bg" style="background-image:url('${esc(top.art)}')"></div><div class="in"><span class="k">Nummer 1 just nu</span><h1>${esc(top.title)}</h1><span class="a">${esc(top.artist)}</span><div class="acts"><button class="btn" data-l="${reg('hero',S.F.trend||S.F.yttop)}" data-i="0"><span class="ms">play_arrow</span>Spela topplistan</button><button class="btn ton" id="shufAll"><span class="ms">shuffle</span>Blanda allt</button></div></div></div>`:`<div class="hero"><div class="in"><div class="sk" style="width:100%"><div style="aspect-ratio:auto;height:180px"></div></div></div></div>`;
+  const top=S.F.top?.[0];
+  let h=top?`<div class="hero"><div class="bg" style="background-image:url('${esc(top.art)}')"></div><div class="in"><span class="k">Nummer 1 just nu</span><h1>${esc(top.title)}</h1><span class="a">${esc(top.artist)}</span><div class="acts"><button class="btn" data-l="${reg('hero',S.F.top)}" data-i="0"><span class="ms">play_arrow</span>Spela topplistan</button><button class="btn ton" id="shufAll"><span class="ms">shuffle</span>Blanda allt</button></div></div></div>`:`<div class="hero"><div class="in"><div class="sk" style="width:100%"><div style="aspect-ratio:auto;height:180px"></div></div></div></div>`;
   const Y=new Date().getFullYear(),yrs=[];for(let y=1950;y<=Y;y++)yrs.push(y);
   h+=`<div class="sec"><h2>Tidsmaskinen <small>snurra till ett år</small></h2></div><div class="era"><div class="row" id="eraDial">${yrs.map(y=>`<button class="yr${y===S.era?' on':''}" data-y="${y}">${y}<span class="decade">${y%10===0?(y+'-tal').slice(2):''}</span></button>`).join('')}</div></div><div id="eraRes">${S.eraHtml||''}</div>`;
   if(S.fresh.length) h+=rowHtml('Nytt sedan sist','auto-uppdaterat','fresh',S.fresh.slice(0,30));
   if(S.recent.length) h+=rowHtml('Spela igen','','recent',S.recent.slice(0,20));
-  for(const f of FEEDS){if(f.yt&&!S.set.key)continue;h+=rowHtml(f.t,f.s+(f.k==='yttop'?S.set.reg:''),f.k,S.F[f.k])}
+  for(const f of FEEDS)h+=rowHtml(f.t,f.s,f.k,S.F[f.k]);
   if(!S.set.key) h+=`<div class="sec"><h2>Lås upp YouTube Music</h2></div><div class="empty">Lägg in en gratis YouTube-nyckel så får du hela YouTubes musikkatalog, topplistor och nysläpp direkt här.<div class="acts"><button class="btn" id="goSet"><span class="ms">key</span>Lägg till nyckel</button></div></div>`;
   return h}
 function vSearch(){
-  return `<div class="sbox glass"><span class="ms">search</span><input id="q" placeholder="Sök låtar, artister, album" value="${esc(S.lastQ)}" enterkeyhint="search" autocomplete="off"><button class="ib" id="qx" aria-label="Rensa"><span class="ms">close</span></button></div>
-  <div class="chips">${[['all','Allt'],['au','Audius'],['yt','YouTube']].map(([k,n])=>`<button class="fc${S.filter===k?' on':''}" data-f="${k}">${n}</button>`).join('')}</div><div id="res">${S.lastQ?'':genresHtml()}</div>`}
+  return `<div class="sbox glass"><span class="ms">search</span><input id="q" placeholder="Sök låtar, artister, album" value="${esc(S.lastQ)}" enterkeyhint="search" autocomplete="off"><button class="ib" id="qx" aria-label="Rensa"><span class="ms">close</span></button></div><div id="res">${S.lastQ?'':genresHtml()}</div>`}
 const genresHtml=()=>`<div class="sec"><h2>Bläddra bland genrer</h2></div><div class="genres">${GENRES.map(([g,h],i)=>`<button class="g" style="--i:${i};background:linear-gradient(135deg,hsl(${h} 70% 48%),hsl(${h+40} 70% 32%))" data-g="${esc(g)}">${esc(g)}</button>`).join('')}</div>`;
 function vLib(){
   const L=[[S.likes,'Gillade låtar','likes','Tryck på hjärtat på en låt för att spara den här.'],[S.fresh,'Nytt i biblioteket','fresh','Ny musik dyker upp här automatiskt.'],[S.recent,'Senast spelat','recent','Det du spelar hamnar här.']];
@@ -382,15 +391,15 @@ async function doSearch(q){
 /* ---------- uppspelning ---------- */
 const audio=new Audio();audio.preload='auto';
 let YTP=null,ytP=null;
-function ytLoad(){if(ytP)return ytP;ytP=new Promise(res=>{window.onYouTubeIframeAPIReady=()=>{YTP=new YT.Player('ytp',{width:'100%',height:'100%',playerVars:Object.assign({playsinline:1,rel:0,modestbranding:1,autoplay:1},/^https?:/.test(location.protocol)?{origin:location.origin,widget_referrer:location.href}:{}),
+function ytLoad(){if(ytP)return ytP;ytP=new Promise(res=>{window.onYouTubeIframeAPIReady=()=>{YTP=new YT.Player('ytp',{width:'100%',height:'100%',playerVars:Object.assign({playsinline:1,rel:0,modestbranding:1,autoplay:1,controls:0,disablekb:1,fs:0,iv_load_policy:3,cc_load_policy:0},/^https?:/.test(location.protocol)?{origin:location.origin,widget_referrer:location.href}:{}),
   events:{onReady:res,onStateChange:e=>{if(e.data===0)next(true);else if(e.data===1){ytFails=0;setPlay(true)}else if(e.data===2)setPlay(false)},onError:e=>ytErr(e.data)}})};
   const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.head.append(s)});return ytP}
 function placeYT(){const y=$('#yt'),t=cur();if(!t||t.src!=='yt'){y.classList.remove('on');return}
   y.classList.add('on');let r;
-  if(document.body.classList.contains('np')){const b=$('#npArtBox').getBoundingClientRect();const h=b.width*9/16;r={l:b.left,t:b.top+(b.height-h)/2,w:b.width,h}}
-  else{const n=$('#nav').getBoundingClientRect();const w=Math.min(220,innerWidth*.52);r={l:innerWidth-w-12,t:n.top-68-24-w*9/16-10,w,h:w*9/16}}
+  if(document.body.classList.contains('np')){const b=$('#npArtBox').getBoundingClientRect();r={l:b.left,t:b.top,w:b.width,h:b.height}}
+  else{const n=$('#nav').getBoundingClientRect(),w=132;r={l:innerWidth-w-14,t:n.top-68-24-w-6,w,h:w}}
   Object.assign(y.style,{left:r.l+'px',top:r.t+'px',width:r.w+'px',height:r.h+'px'})}
-addEventListener('resize',placeYT);$('#np').addEventListener('scroll',placeYT,{passive:true});
+addEventListener('resize',placeYT);$('#yt').addEventListener('click',()=>openNP(true));$('#np').addEventListener('scroll',placeYT,{passive:true});
 
 let ytFails=0;
 const LOCAL=!/^https?:/.test(location.protocol);
@@ -443,7 +452,7 @@ function ui(swap){const t=cur();if(!t)return;
   $('#mini').classList.add('show');
   $('#mArt').src=t.art||PH;$('#mT').textContent=t.title;$('#mA').textContent=t.artist;
   const a=$('#npArt');if(swap){a.classList.remove('swap');void a.offsetWidth;a.classList.add('swap')}a.src=t.art||PH;
-  $('#npT').textContent=t.title;$('#npA').textContent=t.artist;$('#npSrc').textContent=t.src==='yt'?'Spelas från YouTube':'Spelas från Audius';
+  $('#npT').textContent=t.title;$('#npA').textContent=t.artist;$('#npSrc').textContent='Spelas nu';
   for(const b of [$('#mLike'),$('#npLike')]){b.querySelector('.ms').style.fontVariationSettings=`'FILL' ${liked(t.id)?1:0}`;b.classList.toggle('act',liked(t.id))}
   $('#bgArt').style.backgroundImage=t.art?`url("${t.art.replace(/"/g,'')}")`:'none';
   $('#npShuf').classList.toggle('act',S.shuf);$('#npRep').classList.toggle('act',S.rep>0);$('#npRep .ms').textContent=S.rep===2?'repeat_one':'repeat';
@@ -482,7 +491,7 @@ $('#setBtn').onclick=e=>openSet(e.currentTarget);
 $('#sClose').onclick=()=>$('#sheet').classList.remove('on');$('#sheet').onclick=e=>{if(e.target.id==='sheet')$('#sheet').classList.remove('on')};
 $('#sSave').onclick=()=>{const k=$('#sKey').value.trim(),ch=k!==S.set.key||$('#sReg').value!==S.set.reg;
   S.set={key:k,reg:$('#sReg').value,int:+$('#sInt').value};st.set('set',S.set);$('#sheet').classList.remove('on');toast('Sparat');
-  if(ch){delete S.F.yttop;delete S.F.ytnew;render(S.view,true);refresh()}else{clearTimeout(timer);timer=setTimeout(refresh,S.set.int*6e4)}};
+  if(ch){for(const k in YC)delete YC[k];render(S.view,true);refresh()}else{clearTimeout(timer);timer=setTimeout(refresh,S.set.int*6e4)}};
 
 /* ---------- händelser ---------- */
 let tt;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2600)}
@@ -507,8 +516,8 @@ async function pickEra(y){S.era=y;document.querySelectorAll('.yr').forEach(b=>b.
   const box=$('#eraRes');if(!box)return;box.innerHTML=rowHtml('Hits från '+y,'','era',null);
   const [yt,au]=await Promise.all([S.set.key?ytGet(`search?part=snippet&type=video&videoEmbeddable=true&videoSyndicated=true&videoCategoryId=10&maxResults=30&q=${encodeURIComponent('biggest hits '+y)}`).then(a=>a.map(mapYt)).catch(()=>[]):[],
     auGet('/tracks/search?query='+y+'&limit=20').then(a=>a.map(mapAu)).catch(()=>[])]);
-  if(S.era!==y)return;const arr=[...yt,...au];
-  S.eraHtml=arr.length?rowHtml('Hits från '+y,S.set.key?'YouTube + Audius':'Audius · lägg till YouTube-nyckel för riktiga klassiker','era',arr):`<div class="empty">Hittade inget från ${y}.${S.set.key?'':' Lägg till en YouTube-nyckel för hela katalogen.'}</div>`;
+  if(S.era!==y)return;const arr=mix(yt,au);
+  S.eraHtml=arr.length?rowHtml('Hits från '+y,'','era',arr):`<div class="empty">Hittade inget från ${y}.${S.set.key?'':' Lägg till en YouTube-nyckel för hela katalogen.'}</div>`;
   if($('#eraRes'))$('#eraRes').innerHTML=S.eraHtml}
 function initEra(){const d=$('#eraDial');if(!d)return;
   const upd=()=>{const c=d.scrollLeft+d.clientWidth/2;for(const b of d.children){const k=Math.min(1,Math.abs(c-(b.offsetLeft+b.offsetWidth/2))/240);b.style.setProperty('--s',(1-k*.38).toFixed(3));b.style.setProperty('--o',(1-k*.75).toFixed(3))}};
